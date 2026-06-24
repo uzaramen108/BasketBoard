@@ -490,10 +490,20 @@ public class MoveUIManager : MonoBehaviour
         List<GameObject> points = playerWaypoints[player];
         List<GameObject> lines = playerLines[player];
 
-        // 2. 새로운 점(Waypoint) 생성
+        // 🌟 2. 새로운 점(Waypoint) 앵커 생성
         GameObject newWaypoint = Instantiate(waypointPrefab, waypointsContainer);
-        newWaypoint.transform.position = new Vector3(screenPosition.x, screenPosition.y, 0);
-        newWaypoint.GetComponent<WaypointDrag>().ownerToken = player; // 점의 주인을 스크립트에 알림
+        RectTransform wpRect = newWaypoint.GetComponent<RectTransform>();
+
+        // 월드 터치 좌표 -> 코트 기준 로컬 -> 0~1 비율 변환
+        Vector3 localTouchPos = courtPanelRect.InverseTransformPoint(new Vector3(screenPosition.x, screenPosition.y, 0));
+        Vector2 normPos = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localTouchPos);
+
+        // 앵커에 비율 박제!
+        wpRect.anchorMin = normPos;
+        wpRect.anchorMax = normPos;
+        wpRect.anchoredPosition = Vector2.zero;
+
+        newWaypoint.GetComponent<WaypointDrag>().ownerToken = player;
 
         // 3. 점 색상 변경 로직 (이전 점은 파란색, 새 점은 빨간색)
         if (points.Count > 0)
@@ -513,17 +523,22 @@ public class MoveUIManager : MonoBehaviour
         newLine.transform.SetAsFirstSibling(); 
 
         RectTransform lineRect = newLine.GetComponent<RectTransform>();
-        lineRect.position = startPos; // 시작점 위치 맞추기
-        
-        // 📐 핵심 해결책: 월드 좌표를 부모 컨테이너 기준의 로컬(픽셀) 좌표로 변환해서 계산!
-        Vector3 localStart = waypointsContainer.InverseTransformPoint(startPos);
-        Vector3 localEnd = waypointsContainer.InverseTransformPoint(endPos);
+
+        // 로컬 좌표 구하기 (courtPanelRect 기준 통일)
+        Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
+        Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
         Vector3 localDir = localEnd - localStart;
 
-        float distance = localDir.magnitude; // 오차 없는 완벽한 픽셀 거리
+        // 🌟 선의 시작점을 0~1 앵커로 박제!
+        Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+        lineRect.anchorMin = normStart;
+        lineRect.anchorMax = normStart;
+        lineRect.anchoredPosition = Vector2.zero;
+
+        // 길이와 회전은 픽셀 기반으로 적용
+        float distance = localDir.magnitude; 
         float angle = Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg; 
 
-        // 선의 길이를 정확한 거리만큼 늘리고 회전
         lineRect.sizeDelta = new Vector2(distance, 5f); 
         lineRect.rotation = Quaternion.Euler(0, 0, angle);
 
@@ -548,12 +563,19 @@ public class MoveUIManager : MonoBehaviour
             Vector3 endPos = points[i].transform.position;
 
             RectTransform lineRect = lines[i].GetComponent<RectTransform>();
-            lineRect.position = startPos;
 
-            Vector3 localStart = waypointsContainer.InverseTransformPoint(startPos);
-            Vector3 localEnd = waypointsContainer.InverseTransformPoint(endPos);
+            // 로컬 좌표 구하기
+            Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
+            Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
             Vector3 localDir = localEnd - localStart;
 
+            // 🌟 선의 시작점 앵커 재설정
+            Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+            lineRect.anchorMin = normStart;
+            lineRect.anchorMax = normStart;
+            lineRect.anchoredPosition = Vector2.zero; // 오차 초기화
+
+            // 길이와 각도 재조정
             lineRect.sizeDelta = new Vector2(localDir.magnitude, 5f);
             lineRect.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg);
         }
@@ -775,17 +797,21 @@ public class MoveUIManager : MonoBehaviour
             // 1. 선(Line) 반투명하게 그리기
             for (int i = 0; i < data.waypoints.Count; i++)
             {
-                Vector3 endPos = data.waypoints[i];
+                Vector3 endPos = courtPanelRect.TransformPoint(CoordinateConverter.ToLocalPosition(courtPanelRect, data.waypoints[i]));
 
                 GameObject newLine = Instantiate(pathLinePrefab, waypointsContainer);
                 newLine.transform.SetAsFirstSibling();
-                
                 RectTransform lineRect = newLine.GetComponent<RectTransform>();
-                lineRect.position = startPos;
-                
-                Vector3 localStart = waypointsContainer.InverseTransformPoint(startPos);
-                Vector3 localEnd = waypointsContainer.InverseTransformPoint(endPos);
+
+                Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
+                Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
                 Vector3 localDir = localEnd - localStart;
+
+                // 🌟 앵커 박제!
+                Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+                lineRect.anchorMin = normStart;
+                lineRect.anchorMax = normStart;
+                lineRect.anchoredPosition = Vector2.zero;
 
                 lineRect.sizeDelta = new Vector2(localDir.magnitude, 5f);
                 lineRect.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg);
@@ -805,7 +831,12 @@ public class MoveUIManager : MonoBehaviour
             for (int i = 0; i < data.waypoints.Count; i++)
             {
                 GameObject newWaypoint = Instantiate(waypointPrefab, waypointsContainer);
-                newWaypoint.transform.position = data.waypoints[i];
+                RectTransform wpRect = newWaypoint.GetComponent<RectTransform>();
+
+                // 🌟 저장된 0~1 비율을 그대로 앵커에 박아버림!
+                wpRect.anchorMin = data.waypoints[i];
+                wpRect.anchorMax = data.waypoints[i];
+                wpRect.anchoredPosition = Vector2.zero;
                 
                 Image img = newWaypoint.GetComponent<Image>();
                 Color baseColor = (i == data.waypoints.Count - 1) ? finalPointColor : splitPointColor;

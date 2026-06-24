@@ -57,17 +57,35 @@ public class ResponsiveLayout : MonoBehaviour
         }
         else
         {
-            // 📱 세로 모드 (자네가 지시한 수치로 하드코딩!)
-            if (canvasScaler != null) canvasScaler.matchWidthOrHeight = 0f;
+            // 📱 세로 모드 (비율 자동 스캔 및 동적 할당)
+            if (canvasScaler != null) canvasScaler.matchWidthOrHeight = 0f; // 가로(Width) 기준으로 맞춤
 
-            // 1. 코트 패널: X(0~1), Y(0.6~1)
-            SetRect(courtPanel, 0f, 0.6f, 1f, 1f);
+            float courtAspectRatio = 1f;
+            if (courtImage != null && courtImage.sprite != null)
+                courtAspectRatio = courtImage.sprite.rect.width / courtImage.sprite.rect.height;
 
-            // 2. 미들 메뉴: X(0~1), Y(0.55~0.6)
-            SetRect(middleMenuPanel, 0f, 0.55f, 1f, 0.6f);
+            float currentScreenRatio = (float)Screen.width / Screen.height;
+            
+            // 🌟 핵심 마법: 화면 가로를 100% 쓸 때, 코트 원본 비율 유지를 위해 필요한 세로 높이 비율 계산!
+            float calculatedCourtHeightRatio = currentScreenRatio / courtAspectRatio;
+            
+            // 코트가 너무 길쭉해서 아래 메뉴들을 다 밀어내고 화면 밖으로 쫓아내는 걸 방지 (최대 65%까지만 허용)
+            float finalCourtHeightRatio = Mathf.Clamp(calculatedCourtHeightRatio, 0.3f, 0.65f);
 
-            // 3. 바텀 패널: X(0~1), Y(0~0.55)
-            SetRect(bottomControlPanel, 0f, 0f, 1f, 0.55f);
+            // 코트가 끝나는 밑단 Y좌표 (1에서 코트 높이 비율을 뺌)
+            float portraitCourtBottom = 1f - finalCourtHeightRatio;
+            
+            // 미들 메뉴는 코트 바로 아래에서 5% 높이 차지
+            float portraitMiddleBottom = portraitCourtBottom - 0.05f; 
+
+            // 1. 코트 패널: 가로는 꽉 채우고(0~1), 세로는 계산된 비율만큼 정확히 차지함!
+            SetRect(courtPanel, 0f, portraitCourtBottom, 1f, 1f);
+
+            // 2. 미들 메뉴: 코트가 끝난 지점부터 아래로 5% 공간 차지
+            SetRect(middleMenuPanel, 0f, portraitMiddleBottom, 1f, portraitCourtBottom);
+
+            // 3. 바텀 컨트롤: 미들 메뉴 아래부터 바닥 끝까지 남은 공간 모조리 흡수!
+            SetRect(bottomControlPanel, 0f, 0f, 1f, portraitMiddleBottom);
         }
     }
 

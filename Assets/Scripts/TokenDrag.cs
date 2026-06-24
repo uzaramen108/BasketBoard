@@ -5,6 +5,12 @@ using System.Collections.Generic;
 public class TokenDrag : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     private Vector3 offset;
+    private RectTransform myRect; // 🌟 [추가] 앵커 조작용 변수
+
+    private void Awake()
+    {
+        myRect = GetComponent<RectTransform>(); // 🌟 [추가]
+    }
 
     public void OnBeginDrag(PointerEventData eventData)
     {
@@ -45,6 +51,23 @@ public class TokenDrag : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDra
         if (!isOverCourt)
         {
             Destroy(gameObject);
+        }
+        else
+        {
+            // 🌟 [추가] 드래그가 정상 종료되면 코트 패널 기준으로 앵커를 0~1 비율 박제함
+            if (MoveUIManager.Instance != null && MoveUIManager.Instance.courtPanelRect != null)
+            {
+                RectTransform courtRect = MoveUIManager.Instance.courtPanelRect;
+
+                // 현재 월드 좌표를 코트 기준 로컬 좌표로 변환
+                Vector3 localPos = courtRect.InverseTransformPoint(transform.position);
+                Vector2 normPos = CoordinateConverter.ToNormalizedPosition(courtRect, localPos);
+
+                // 앵커 자체를 상대 비율 좌표로 변경하여 화면 전환에 대응
+                myRect.anchorMin = normPos;
+                myRect.anchorMax = normPos;
+                myRect.anchoredPosition = Vector2.zero; // 오차 제로 정렬
+            }
         }
     }
 }

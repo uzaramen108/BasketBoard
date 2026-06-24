@@ -48,6 +48,22 @@ public class SpawnFromRoster : MonoBehaviour, IBeginDragHandler, IDragHandler, I
 
     public void OnEndDrag(PointerEventData eventData)
     {
+        // 🌟 [추가] 손을 떼는 순간, 코트 위의 위치를 0~1 비율로 계산해 앵커 강제 고정!
+        if (draggedToken != null && courtTransform != null)
+        {
+            RectTransform courtRect = courtTransform.GetComponent<RectTransform>();
+            RectTransform tokenRect = draggedToken.GetComponent<RectTransform>();
+
+            // 월드 좌표를 코트 기준 로컬로 바꾼 뒤 0~1 비율 계산
+            Vector3 localPos = courtRect.InverseTransformPoint(draggedToken.transform.position);
+            Vector2 normPos = CoordinateConverter.ToNormalizedPosition(courtRect, localPos);
+
+            // 앵커에 비율 박제 및 오차 0으로 정렬
+            tokenRect.anchorMin = normPos;
+            tokenRect.anchorMax = normPos;
+            tokenRect.anchoredPosition = Vector2.zero;
+        }
+
         draggedToken = null; 
     }
 }
