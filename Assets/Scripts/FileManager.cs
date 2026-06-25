@@ -75,7 +75,7 @@ public class FileManager : MonoBehaviour
         TacticSaveFile saveFile = new TacticSaveFile();
         saveFile.tacticName = tacticName;
 
-        PlayerToken[] allPlayers = FindObjectsByType<PlayerToken>(FindObjectsInactive.Exclude);
+       PlayerToken[] allPlayers = FindObjectsByType<PlayerToken>(FindObjectsInactive.Exclude);
         foreach (var p in allPlayers)
         {
             PlayerSaveData pData = new PlayerSaveData();
@@ -84,8 +84,10 @@ public class FileManager : MonoBehaviour
             pData.nameText = p.rawName;
             pData.positionText = p.rawPosition;
             pData.tokenColor = p.rawColor;
-            pData.isEnemy = p.isEnemy; // 이제 완벽하게 들어감!
-            pData.startPosition = p.transform.position;
+            pData.isEnemy = p.isEnemy; 
+            
+            pData.startPosition = p.GetComponent<RectTransform>().anchorMin;
+            
             saveFile.players.Add(pData);
         }
 
@@ -170,7 +172,12 @@ public class FileManager : MonoBehaviour
         {
             // 🌟 1. 선 토큰 로드 (코트 위에 무조건 먼저 완벽하게 소환)
             GameObject pObj = Instantiate(playerTokenPrefab, MoveUIManager.Instance.courtPanelRect, false);
-            pObj.transform.position = pData.startPosition;
+            
+            // 🌟 핵심 수정: JSON에서 꺼낸 0~1 비율(startPosition)을 앵커에 박아넣어 해상도 대응 완벽 소환!
+            RectTransform pRect = pObj.GetComponent<RectTransform>();
+            pRect.anchorMin = pData.startPosition;
+            pRect.anchorMax = pData.startPosition;
+            pRect.anchoredPosition = Vector2.zero;
             
             PlayerToken token = pObj.GetComponent<PlayerToken>();
             token.playerID = pData.playerID; 
@@ -427,11 +434,13 @@ public class FileManager : MonoBehaviour
     // ==========================================
     // 🌐 WebGL 자바스크립트 브릿지 (플러그인 연결)
     // ==========================================
+#if UNITY_WEBGL
     [DllImport("__Internal")]
     private static extern void DownloadJsonFromWebGL(string fileName, string jsonContent);
 
     [DllImport("__Internal")]
     private static extern void UploadJsonFromWebGL(string objectName, string methodName);
+#endif
 
 
     // ==========================================

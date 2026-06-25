@@ -38,6 +38,7 @@ public class PlayerManager : MonoBehaviour
         // 🌟 버튼들에 마법 부여 (드롭다운 리스너는 삭제함!)
         saveButton.onClick.AddListener(SaveAndClosePopup);
         closeButton.onClick.AddListener(CloseEditPopup);
+        CloseEditPopup();
     }
 
     public void AddPlayerRow(bool isMyTeam)

@@ -203,7 +203,15 @@ public class MoveUIManager : MonoBehaviour
                         PlayerToken player = kvp.Key;
                         MovementData parentData = parentRow.segmentData[player];
                         if (parentData.waypoints.Count > 0)
-                            player.transform.position = parentData.waypoints[parentData.waypoints.Count - 1];
+                        {
+                            // 🌟 데이터에 들어있는 값 자체가 이미 0~1 앵커 비율이므로 변환기 없이 바로 사용!
+                            Vector2 normPos = parentData.waypoints[parentData.waypoints.Count - 1];
+
+                            RectTransform playerRect = player.GetComponent<RectTransform>();
+                            playerRect.anchorMin = normPos;
+                            playerRect.anchorMax = normPos;
+                            playerRect.anchoredPosition = Vector2.zero;
+                        }
                     }
                 }
                 if (timeInput != null) timeInput.text = "1";
@@ -226,16 +234,27 @@ public class MoveUIManager : MonoBehaviour
             }
 
             currentEditingRow.segmentData.Clear();
-            foreach (var kvp in playerWaypoints)
-            {                
-                if (kvp.Key == null || kvp.Value == null) continue;
-                PlayerToken player = kvp.Key;
-                MovementData data = new MovementData(player, player.transform.position);
+
+            // 🌟 1. 코트 패널 위에 존재하는 모든 토큰(선수, 공)을 남김없이 싹 다 찾음!
+            PlayerToken[] allTokensOnCourt = courtPanelRect.GetComponentsInChildren<PlayerToken>();
+
+            foreach (PlayerToken player in allTokensOnCourt)
+            {
+                // 🌟 2. 궤적 유무와 상관없이, 현재 앵커(0~1 비율)를 무조건 시작점(startPosition)으로 저장!
+                Vector2 normStart = player.GetComponent<RectTransform>().anchorMin; 
+                MovementData data = new MovementData(player, normStart); 
                 
-                foreach (GameObject wp in kvp.Value)
+                // 🌟 3. 만약 이 토큰에 그려진 궤적(Waypoint)이 존재한다면, 그때만 경로를 추가해 줌
+                if (playerWaypoints.ContainsKey(player) && playerWaypoints[player] != null)
                 {
-                    data.waypoints.Add(wp.transform.position);
+                    foreach (GameObject wp in playerWaypoints[player])
+                    {
+                        Vector2 normWp = wp.GetComponent<RectTransform>().anchorMin;
+                        data.waypoints.Add(normWp);
+                    }
                 }
+                
+                // 4. 안전하게 메모리에 안착
                 currentEditingRow.segmentData.Add(player, data);
             }
             // 🌟 1. 이펙트 데이터 저장
@@ -246,7 +265,8 @@ public class MoveUIManager : MonoBehaviour
                 {
                     EffectData eData = new EffectData();
                     eData.effectSprite = effectObj.GetComponent<UnityEngine.UI.Image>().sprite;
-                    eData.position = effectObj.transform.position;
+                    // 🌟 현재 코트에 예쁘게 고정되어 있는 0~1 앵커 비율을 쏙 빼와서 저장!
+                    eData.position = effectObj.GetComponent<RectTransform>().anchorMin; 
                     eData.rotationZ = effectObj.transform.rotation.eulerAngles.z;
                     currentEditingRow.segmentEffects.Add(eData);
                 }
@@ -372,16 +392,31 @@ public class MoveUIManager : MonoBehaviour
             foreach (var kvp in row.segmentData)
             {
                 if (kvp.Value.waypoints.Count == 0) continue;
-                kvp.Key.transform.position = FollowMultiWaypoints(kvp.Value.startPosition, kvp.Value.waypoints, t);
+                
+                // 🌟 FollowMultiWaypoints에 들어간 재료(startPosition, waypoints)가 이미 0~1이므로
+                // 🌟 결과값도 당연히 완벽한 0~1 비율이 나옴! 그대로 앵커에 박으면 됨.
+                Vector2 normPos = FollowMultiWaypoints(kvp.Value.startPosition, kvp.Value.waypoints, t);
+
+                RectTransform playerRect = kvp.Key.GetComponent<RectTransform>();
+                playerRect.anchorMin = normPos;
+                playerRect.anchorMax = normPos;
+                playerRect.anchoredPosition = Vector2.zero;
             }
             yield return null; 
         }
-
         // 최종 위치 고정 및 경로선 청소
         foreach (var kvp in row.segmentData)
         {
             if (kvp.Value.waypoints.Count > 0)
-                kvp.Key.transform.position = kvp.Value.waypoints[kvp.Value.waypoints.Count - 1];
+            {
+                // 🌟 변환기 싹 지우고 바로 대입!
+                Vector2 normPos = kvp.Value.waypoints[kvp.Value.waypoints.Count - 1];
+
+                RectTransform playerRect = kvp.Key.GetComponent<RectTransform>();
+                playerRect.anchorMin = normPos;
+                playerRect.anchorMax = normPos;
+                playerRect.anchoredPosition = Vector2.zero;
+            }
         }
         // ClearPlaybackPaths();
 
@@ -407,23 +442,57 @@ public class MoveUIManager : MonoBehaviour
         row.SetPlayState(false);
     }
 
-    // 📐 여러 개의 점(분할점) 리스트를 진행도(0~1)에 따라 쪼개서 부드럽게 이어주는 수학 함수
+    // 📐 여러 개의 점(분할점) 리스트를 '등속(Constant Speed)'으로 부드럽게 이어주는 수학 함수
     private Vector3 FollowMultiWaypoints(Vector3 start, List<Vector3> points, float progress)
     {
-        // 총 경유지 수 = 출발점(1) + 저장된 점들 개수
-        int totalSegments = points.Count;
-        float scaledProgress = progress * totalSegments;
-        int currentSegmentIndex = Mathf.FloorToInt(scaledProgress);
-        
-        if (currentSegmentIndex >= totalSegments) 
-            return points[points.Count - 1];
+        if (points == null || points.Count == 0) return start;
 
-        float localT = scaledProgress - currentSegmentIndex;
+        // 🌟 1. 각 구간별 실제 픽셀 거리를 계산하여 저장
+        List<float> segmentDistances = new List<float>();
+        float totalDistance = 0f;
 
-        Vector3 pStart = (currentSegmentIndex == 0) ? start : points[currentSegmentIndex - 1];
-        Vector3 pEnd = points[currentSegmentIndex];
+        Vector3 currentStart = start;
+        for (int i = 0; i < points.Count; i++)
+        {
+            // 코트 비율이 다를 수 있으므로, 0~1 비율을 실제 픽셀 가로세로에 곱해서 거리를 잼
+            Vector2 p1 = new Vector2(currentStart.x * courtPanelRect.rect.width, currentStart.y * courtPanelRect.rect.height);
+            Vector2 p2 = new Vector2(points[i].x * courtPanelRect.rect.width, points[i].y * courtPanelRect.rect.height);
+            
+            float dist = Vector2.Distance(p1, p2);
+            segmentDistances.Add(dist);
+            totalDistance += dist;
 
-        return Vector3.Lerp(pStart, pEnd, localT);
+            currentStart = points[i];
+        }
+
+        // 제자리걸음 방지
+        if (totalDistance <= 0f) return points[points.Count - 1];
+
+        // 🌟 2. 전체 거리 중 현재 진행도(progress)에 따라 도달해야 할 '목표 누적 거리' 계산
+        float targetDistance = progress * totalDistance;
+        float accumulated = 0f;
+
+        // 🌟 3. 목표 거리가 어느 구간에 속하는지 찾아서 비율(Lerp) 연산
+        for (int i = 0; i < points.Count; i++)
+        {
+            float segDist = segmentDistances[i];
+            
+            // 이 구간 안에 목표 거리가 포함된다면
+            if (accumulated + segDist >= targetDistance)
+            {
+                // 해당 구간 안에서 몇 %나 이동했는지 로컬 비율 계산
+                float localT = (segDist == 0f) ? 0f : (targetDistance - accumulated) / segDist;
+                
+                Vector3 pStart = (i == 0) ? start : points[i - 1];
+                Vector3 pEnd = points[i];
+                
+                return Vector3.Lerp(pStart, pEnd, localT);
+            }
+            accumulated += segDist;
+        }
+
+        // 부동소수점 오차로 빠져나올 경우를 대비한 안전장치
+        return points[points.Count - 1];
     }
 
     // 🌟 PlayerRow.cs에서 개수를 물어볼 때 대답해주는 함수
@@ -515,38 +584,33 @@ public class MoveUIManager : MonoBehaviour
         newWaypoint.GetComponent<UnityEngine.UI.Image>().color = finalPointColor; // 새 점은 최종 도착점
         points.Add(newWaypoint);
 
-        // 4. 선(Line) 그리기 로직
-        Vector3 startPos = (points.Count == 1) ? player.transform.position : points[points.Count - 2].transform.position;
-        Vector3 endPos = newWaypoint.transform.position;
+        // 🌟 4. 선(Line) 그리기 로직 (앵커 기반 수학적 계산으로 교체)
+        Vector2 normStart = (points.Count == 1) 
+            ? player.GetComponent<RectTransform>().anchorMin 
+            : points[points.Count - 2].GetComponent<RectTransform>().anchorMin;
+        
+        Vector2 normEnd = newWaypoint.GetComponent<RectTransform>().anchorMin;
+
+        Vector3 localStart = CoordinateConverter.ToLocalPosition(courtPanelRect, normStart);
+        Vector3 localEnd = CoordinateConverter.ToLocalPosition(courtPanelRect, normEnd);
+        Vector3 localDir = localEnd - localStart;
 
         GameObject newLine = Instantiate(pathLinePrefab, waypointsContainer);
         newLine.transform.SetAsFirstSibling(); 
-
         RectTransform lineRect = newLine.GetComponent<RectTransform>();
 
-        // 로컬 좌표 구하기 (courtPanelRect 기준 통일)
-        Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
-        Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
-        Vector3 localDir = localEnd - localStart;
-
-        // 🌟 선의 시작점을 0~1 앵커로 박제!
-        Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+        // 시작점 앵커 고정
         lineRect.anchorMin = normStart;
         lineRect.anchorMax = normStart;
         lineRect.anchoredPosition = Vector2.zero;
 
-        // 길이와 회전은 픽셀 기반으로 적용
-        float distance = localDir.magnitude; 
-        float angle = Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg; 
-
-        lineRect.sizeDelta = new Vector2(distance, 5f); 
-        lineRect.rotation = Quaternion.Euler(0, 0, angle);
+        // 길이 및 각도 고정
+        lineRect.sizeDelta = new Vector2(localDir.magnitude, 5f); 
+        lineRect.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg);
 
         lines.Add(newLine);
-
-        Debug.Log($"📍 {player.numberText.text}번 선수: 이동 지점 추가됨...");
         
-        UpdateVelocityUI(); // 🌟 점을 찍을 때마다 속도 실시간 갱신!
+        UpdateVelocityUI();
     }
     // 🌟 마법 1: 점이 움직일 때마다 선을 고무줄처럼 다시 그려주는 함수
     public void RedrawLinesForPlayer(PlayerToken player)
@@ -558,28 +622,30 @@ public class MoveUIManager : MonoBehaviour
 
         for (int i = 0; i < lines.Count; i++)
         {
-            // 출발점: 첫 번째 선이면 선수 위치, 그 다음부터는 이전 점의 위치
-            Vector3 startPos = (i == 0) ? player.transform.position : points[i - 1].transform.position;
-            Vector3 endPos = points[i].transform.position;
+            // 🌟 1. 갱신이 느린 위치(position) 대신 완벽한 0~1 앵커 비율을 직접 빼옵니다.
+            Vector2 normStart = (i == 0) 
+                ? player.GetComponent<RectTransform>().anchorMin 
+                : points[i - 1].GetComponent<RectTransform>().anchorMin;
+            
+            Vector2 normEnd = points[i].GetComponent<RectTransform>().anchorMin;
 
-            RectTransform lineRect = lines[i].GetComponent<RectTransform>();
-
-            // 로컬 좌표 구하기
-            Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
-            Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
+            // 🌟 2. 0~1 비율을 코트 기준 로컬 픽셀로 변환! (수학적 절대 계산)
+            Vector3 localStart = CoordinateConverter.ToLocalPosition(courtPanelRect, normStart);
+            Vector3 localEnd = CoordinateConverter.ToLocalPosition(courtPanelRect, normEnd);
             Vector3 localDir = localEnd - localStart;
 
-            // 🌟 선의 시작점 앵커 재설정
-            Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+            RectTransform lineRect = lines[i].GetComponent<RectTransform>();
+            
+            // 🌟 3. 선의 시작점을 0~1 앵커로 고정
             lineRect.anchorMin = normStart;
             lineRect.anchorMax = normStart;
-            lineRect.anchoredPosition = Vector2.zero; // 오차 초기화
+            lineRect.anchoredPosition = Vector2.zero;
 
-            // 길이와 각도 재조정
+            // 🌟 4. 정확히 계산된 픽셀 거리와 각도 적용
             lineRect.sizeDelta = new Vector2(localDir.magnitude, 5f);
             lineRect.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg);
         }
-        UpdateVelocityUI(); // 🌟 점을 드래그할 때마다 속도 실시간 갱신!
+        UpdateVelocityUI(); 
     }
 
     // 🌟 마법 2: 선택된 선수만 선명하게, 나머지는 반투명하게 만드는 함수
@@ -708,8 +774,22 @@ public class MoveUIManager : MonoBehaviour
             
             for (int i = 0; i < data.waypoints.Count; i++)
             {
+                // GameObject newWaypoint = Instantiate(waypointPrefab, waypointsContainer);
+                // newWaypoint.transform.position = data.waypoints[i];
+                // newWaypoint.GetComponent<WaypointDrag>().ownerToken = player;
+                // newWaypoint.GetComponent<UnityEngine.UI.Image>().color = (i == data.waypoints.Count - 1) ? finalPointColor : splitPointColor;
+                // playerWaypoints[player].Add(newWaypoint);
+
                 GameObject newWaypoint = Instantiate(waypointPrefab, waypointsContainer);
-                newWaypoint.transform.position = data.waypoints[i];
+                RectTransform wpRect = newWaypoint.GetComponent<RectTransform>();
+
+                // 🌟 이미 저장된 데이터가 완벽한 0~1 비율이므로 변환기 싹 삭제하고 바로 대입!
+                Vector2 normPos = data.waypoints[i];
+
+                wpRect.anchorMin = normPos;
+                wpRect.anchorMax = normPos;
+                wpRect.anchoredPosition = Vector2.zero;
+                
                 newWaypoint.GetComponent<WaypointDrag>().ownerToken = player;
                 newWaypoint.GetComponent<UnityEngine.UI.Image>().color = (i == data.waypoints.Count - 1) ? finalPointColor : splitPointColor;
                 playerWaypoints[player].Add(newWaypoint);
@@ -729,7 +809,13 @@ public class MoveUIManager : MonoBehaviour
         foreach (var eData in row.segmentEffects)
         {
             GameObject obj = Instantiate(effectPrefab, courtPanelRect, false);
-            obj.transform.position = eData.position;
+
+            // 🌟 절대 좌표(position) 대신 0~1 앵커 비율로 완벽 고정!
+            RectTransform effectRect = obj.GetComponent<RectTransform>();
+            effectRect.anchorMin = eData.position;
+            effectRect.anchorMax = eData.position;
+            effectRect.anchoredPosition = Vector2.zero;
+
             obj.transform.rotation = Quaternion.Euler(0, 0, eData.rotationZ);
             obj.transform.localScale = Vector3.one;
             
@@ -777,70 +863,81 @@ public class MoveUIManager : MonoBehaviour
         {
             PlayerToken player = kvp.Key;
             MovementData data = kvp.Value;
-            player.transform.position = data.startPosition; // 초기 위치로 텔레포트!
+            RectTransform plRect = player.GetComponent<RectTransform>();
+
+            // 🌟 이미 data.startPosition 자체가 0~1 비율이므로 복잡한 계산이 필요 없음!
+            Vector2 normPos = data.startPosition; 
+
+            // 앵커에 비율 박제!
+            plRect.anchorMin = normPos;
+            plRect.anchorMax = normPos;
+            plRect.anchoredPosition = Vector2.zero;
         }
         Debug.Log($"텔레포트: {row.gameObject.name}의 초기 위치로 이동 완료!");
     }
     private void DrawPlaybackPaths(SegmentRow row)
     {
-        ClearPlaybackPaths(); // 혹시 남아있는 쓰레기 청소
+        ClearPlaybackPaths();
 
-        if (!row.showPathDuringPlayback) return; // 토글 꺼져있으면 안 그림
+        if (!row.showPathDuringPlayback) return;
 
         foreach (var kvp in row.segmentData)
         {
             MovementData data = kvp.Value;
             if (data.waypoints.Count == 0) continue;
 
-            Vector3 startPos = data.startPosition;
+            // 🌟 1. 저장된 0~1 비율 데이터 바로 사용
+            Vector2 normStart = data.startPosition;
 
-            // 1. 선(Line) 반투명하게 그리기
+            // 선(Line) 반투명하게 그리기
             for (int i = 0; i < data.waypoints.Count; i++)
             {
-                Vector3 endPos = courtPanelRect.TransformPoint(CoordinateConverter.ToLocalPosition(courtPanelRect, data.waypoints[i]));
+                Vector2 normEnd = data.waypoints[i];
 
                 GameObject newLine = Instantiate(pathLinePrefab, waypointsContainer);
                 newLine.transform.SetAsFirstSibling();
                 RectTransform lineRect = newLine.GetComponent<RectTransform>();
 
-                Vector3 localStart = courtPanelRect.InverseTransformPoint(startPos);
-                Vector3 localEnd = courtPanelRect.InverseTransformPoint(endPos);
+                // 🌟 2. 0~1 비율을 코트 기준 로컬 픽셀로 환산
+                Vector3 localStart = CoordinateConverter.ToLocalPosition(courtPanelRect, normStart);
+                Vector3 localEnd = CoordinateConverter.ToLocalPosition(courtPanelRect, normEnd);
                 Vector3 localDir = localEnd - localStart;
 
-                // 🌟 앵커 박제!
-                Vector2 normStart = CoordinateConverter.ToNormalizedPosition(courtPanelRect, localStart);
+                // 🌟 3. 시작점 앵커 고정
                 lineRect.anchorMin = normStart;
                 lineRect.anchorMax = normStart;
                 lineRect.anchoredPosition = Vector2.zero;
 
+                // 🌟 4. 거리 및 각도 계산
                 lineRect.sizeDelta = new Vector2(localDir.magnitude, 5f);
                 lineRect.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(localDir.y, localDir.x) * Mathf.Rad2Deg);
                 
-                // 반투명 처리 & 클릭 방지
                 Image img = newLine.GetComponent<Image>();
                 Color c = img.color;
-                c.a = 0.4f; // 🌟 40% 불투명도
+                c.a = 0.4f; 
                 img.color = c;
                 img.raycastTarget = false; 
 
                 playbackTempObjects.Add(newLine);
-                startPos = endPos; 
+                
+                // 다음 선을 위해 시작점을 현재 도착점으로 갱신
+                normStart = normEnd; 
             }
             
-            // 2. 점(Waypoint) 반투명하게 그리기
+            // 점(Waypoint) 반투명하게 그리기
             for (int i = 0; i < data.waypoints.Count; i++)
             {
                 GameObject newWaypoint = Instantiate(waypointPrefab, waypointsContainer);
                 RectTransform wpRect = newWaypoint.GetComponent<RectTransform>();
 
-                // 🌟 저장된 0~1 비율을 그대로 앵커에 박아버림!
+                // 🌟 0~1 비율을 앵커에 박아버림!
                 wpRect.anchorMin = data.waypoints[i];
                 wpRect.anchorMax = data.waypoints[i];
                 wpRect.anchoredPosition = Vector2.zero;
                 
                 Image img = newWaypoint.GetComponent<Image>();
                 Color baseColor = (i == data.waypoints.Count - 1) ? finalPointColor : splitPointColor;
-                baseColor.a = 0.4f; // 🌟 40% 불투명도
+                baseColor.a = 0.4f; 
                 img.color = baseColor;
                 img.raycastTarget = false;
                 
